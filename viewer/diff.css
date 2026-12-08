@@ -178,6 +178,11 @@ body {
 .diff-bib {
   margin: 0.3rem 0;
 }
+/* The metadata line under the authors: project title, venue, keywords, date, DOI, license. */
+.diff-metadata {
+  font-size: 0.85em;
+  color: #6b7280;
+}
 .diff-message {
   font:
     14px system-ui,

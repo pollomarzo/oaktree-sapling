@@ -198,6 +198,33 @@ describe('diffBlocks', () => {
     expect(statuses([fig(before)], [fig(newBytes)])).toEqual(['mod']);
   });
 
+  // msa-em/um-methods#5: a badge with the same bytes at both commits was a delete and an insert,
+  // because the atom was keyed by its raw.githubusercontent.com address, which names the commit.
+  it('matches an image rendered from source at two commits by its bytes', () => {
+    const raw = (sha: string, digest?: string): MdNode => ({
+      type: 'image',
+      url: `https://raw.githubusercontent.com/o/paper/${sha}/figures/badge.svg`,
+      ...(digest ? { digest } : {}),
+    });
+    const badge = (img: MdNode): MdNode => para({ type: 'link', url: '/review', children: [img] });
+    expect(statuses([badge(raw('aaa', 'd1'))], [badge(raw('bbb', 'd1'))])).toEqual(['eq']);
+    // Hashing failed on one side: compared by the path in the repository, never by the address.
+    expect(statuses([badge(raw('aaa', 'd1'))], [badge(raw('bbb'))])).toEqual(['eq']);
+    expect(statuses([badge(raw('aaa'))], [badge(raw('bbb'))])).toEqual(['eq']);
+  });
+
+  it('matches two blocks that differ only in their image as one changed block', () => {
+    const img = (name: string, digest: string): MdNode => ({
+      type: 'image',
+      url: `/build/${name}`,
+      urlSource: `figures/${name}`,
+      digest,
+    });
+    const d = diffBlocks([para(img('old.png', 'd1'))], [para(img('new.png', 'd2'))]);
+    expect(d.ops.map((o) => (o.kind === 'match' ? o.status : o.kind))).toEqual(['mod']);
+    expect(d.counts).toMatchObject({ mod: 1, ins: 0, del: 0 });
+  });
+
   it('leaves out a reference that only moved in the bibliography', () => {
     const bib = (doi: string, html: string): MdNode => ({
       type: 'bibEntry',
@@ -254,6 +281,27 @@ const pageJson = {
 };
 
 describe('pageBlocks', () => {
+  it("shows the project's title and the page's metadata as one changed line", () => {
+    const page = (keywords: string[]) => ({
+      frontmatter: {
+        title: 'Sulfur',
+        keywords,
+        venue: { title: 'EM' },
+        license: { content: { id: 'CC-BY-4.0' } },
+      },
+    });
+    const base = pageBlocks(page(['tem']), { title: 'Ultramicrotomy Methods' });
+    const head = pageBlocks(page(['tem']), { title: 'Sulfur Embedding for Ultramicrotomy' });
+    expect(base[1]).toMatchObject({ identifier: '__metadata' });
+    expect(base[1]!.children![0]!.children![0]!.value).toBe(
+      'Project title: Ultramicrotomy Methods · Venue: EM · Keywords: tem · License: CC-BY-4.0',
+    );
+    const d = diffBlocks(base, head);
+    expect(d.counts).toMatchObject({ mod: 1, ins: 0, del: 0 });
+    // Not on other pages: myst.yml sets the project title for the whole site.
+    expect(pageBlocks(page([])).map((b) => b.identifier)).toEqual(['__title', '__metadata']);
+  });
+
   it('puts the title, authors, abstract, body and references in reading order', () => {
     const blocks = pageBlocks(pageJson);
     expect(blocks.map((b) => b.identifier ?? b.type)).toEqual([

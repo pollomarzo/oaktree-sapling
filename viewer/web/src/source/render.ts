@@ -162,12 +162,15 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 /** Image addresses relative to `file` become raw.githubusercontent.com addresses at the commit,
- *  so the viewer can show them and hash their bytes. */
+ *  so the viewer can show them and hash their bytes. `urlSource` keeps the path in the
+ *  repository, which is the same at both commits, as a build keeps the path as written. */
 function rewriteImages(tree: GenericParent, at: RepoAt, file: string): void {
   for (const node of selectAll('image', tree) as GenericNode[]) {
     if (!node.url || /^(https?:|data:)/.test(node.url)) continue;
     const path = resolvePath(file, node.url);
-    if (path) node.url = rawUrl(at, path);
+    if (!path) continue;
+    node.urlSource = path;
+    node.url = rawUrl(at, path);
   }
 }
 

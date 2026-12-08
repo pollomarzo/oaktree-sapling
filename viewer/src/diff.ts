@@ -49,12 +49,22 @@ const stripHtml = (h: string): string =>
     .trim();
 
 /** The image's source path. The URL is no use: myst names the copy after a hash of the file's
- *  path, modification time and size, so it changes on every checkout. */
-const imageName = (n: MdNode): string =>
-  n.urlSource ?? String(n.url ?? '').replace(/-[0-9a-f]{32}(\.\w+)$/, '$1');
+ *  path, modification time and size, so it changes on every checkout; an address on
+ *  raw.githubusercontent.com names the commit. */
+export const imageName = (n: MdNode): string =>
+  n.urlSource ??
+  String(n.url ?? '')
+    .replace(/^https:\/\/raw\.githubusercontent\.com\/[^/]+\/[^/]+\/[^/]+\//, '')
+    .replace(/-[0-9a-f]{32}(\.\w+)$/, '$1');
+
+/**
+ * The names of the images that are compared by name, not by bytes: those with no `digest` on
+ * either side, because `hashImages` could not fetch them.
+ */
+type Undigested = Set<string>;
 
 /** The atom for a node compared whole, or null for a node whose text is tokenized. */
-function atomFor(n: MdNode): Atom | null {
+function atomFor(n: MdNode, undigested: Undigested = new Set()): Atom | null {
   switch (n.type) {
     case 'inlineMath':
       return { key: `im:${n.value}`, major: n.value ?? '', minor: '' };
@@ -69,9 +79,12 @@ function atomFor(n: MdNode): Atom | null {
         major: '',
         minor: `${n.enumerator}|${plainText(n)}`,
       };
-    case 'image':
-      // `digest` is the SHA-256 of the image's bytes, set by `hashImages` in load.ts.
-      return { key: `img:${imageName(n)}`, major: n.digest ?? imageName(n), minor: '' };
+    case 'image': {
+      // `digest` is the SHA-256 of the image's bytes, set by `hashImages` in load.ts. All images
+      // share a key, so a block whose image was replaced is one changed block.
+      const name = imageName(n);
+      return { key: 'img', major: undigested.has(name) ? name : (n.digest ?? name), minor: '' };
+    }
     case 'iframe':
       return { key: `if:${n.src}`, major: '', minor: '' };
     case 'math':
@@ -110,11 +123,20 @@ function stable(n: unknown): unknown {
 
 const isText = (n: MdNode): boolean => typeof n.value === 'string' && !n.children;
 
-function atomsOf(n: MdNode, out: Atom[] = []): Atom[] {
-  const atom = atomFor(n);
+function atomsOf(n: MdNode, undigested: Undigested, out: Atom[] = []): Atom[] {
+  const atom = atomFor(n, undigested);
   if (atom) out.push(atom);
   else if (isText(n)) for (const t of tokenize(n.value!)) out.push({ key: t, major: t, minor: '' });
-  else for (const c of n.children ?? []) atomsOf(c, out);
+  else for (const c of n.children ?? []) atomsOf(c, undigested, out);
+  return out;
+}
+
+function undigestedImages(blocks: MdNode[], out: Undigested): Undigested {
+  const visit = (n: MdNode) => {
+    if (n.type === 'image' && !n.digest) out.add(imageName(n));
+    n.children?.forEach(visit);
+  };
+  blocks.forEach(visit);
   return out;
 }
 
@@ -268,8 +290,9 @@ function dice(x: Map<string, number>, y: Map<string, number>): number {
  * marked as moved. Blocks with the same label (an equation, a figure) always match.
  */
 export function diffBlocks(base: MdNode[], head: MdNode[]): DiffResult {
-  const atomsA = base.map((n) => atomsOf(n));
-  const atomsB = head.map((n) => atomsOf(n));
+  const undigested = undigestedImages(head, undigestedImages(base, new Set()));
+  const atomsA = base.map((n) => atomsOf(n, undigested));
+  const atomsB = head.map((n) => atomsOf(n, undigested));
   const bagsA = atomsA.map(bagOf);
   const bagsB = atomsB.map(bagOf);
   const cache = new Map<string, BlockCmp>();

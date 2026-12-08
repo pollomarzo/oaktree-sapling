@@ -69,7 +69,7 @@ export async function sourceSide(
     config: {
       projects: [
         {
-          title: project.config.title,
+          ...projectMetadata(project.config),
           index: index!.slug,
           pages: rest.map((p) => ({ slug: p.slug, title: p.title, level: p.level })),
         },
@@ -87,7 +87,8 @@ export async function sourceSide(
     async loadPage(slug) {
       const json = rendered.pages.get(slug);
       if (!json) return null;
-      const blocks = pageBlocks(structuredClone(json));
+      const project = slug === index!.slug ? site.config.projects[0] : undefined;
+      const blocks = pageBlocks(structuredClone(json), project);
       await hashImages(blocks, root, fetchFn);
       return { json, blocks };
     },
@@ -98,6 +99,14 @@ export async function sourceSide(
 }
 
 const short = (sha: string) => sha.slice(0, 7);
+
+/** The project fields that a build writes to `config.json` and a reader sees. */
+const projectMetadata = (config: Record<string, any>) =>
+  Object.fromEntries(
+    ['title', 'short_title', 'subtitle', 'description', 'venue', 'keywords', 'date', 'doi']
+      .filter((k) => config[k] != null)
+      .map((k) => [k, config[k]]),
+  );
 
 async function sideResult(
   ctx: PrContext,

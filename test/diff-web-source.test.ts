@@ -289,11 +289,17 @@ See [](#fig-map) and [](#fig-b).
     const blocks = pageBlocks(index);
     const urls: string[] = [];
     const walk = (n: any) => {
-      if (n.type === 'image') urls.push(n.url);
+      if (n.type === 'image') urls.push(n.url, n.urlSource);
       (n.children ?? []).forEach(walk);
     };
     blocks.forEach(walk);
-    expect(urls).toEqual([rawUrl(at, 'figures/map.png'), rawUrl(at, 'figures/inc.png')]);
+    // urlSource is the path in the repository, the same at every commit, which the diff compares.
+    expect(urls).toEqual([
+      rawUrl(at, 'figures/map.png'),
+      'figures/map.png',
+      rawUrl(at, 'figures/inc.png'),
+      'figures/inc.png',
+    ]);
   });
 
   it('numbers figures per page and resolves references to other pages', async () => {

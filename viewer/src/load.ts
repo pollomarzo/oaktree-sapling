@@ -182,13 +182,51 @@ const topLevel = (nodes: MdNode[] = []): MdNode[] =>
       : (b.children ?? []);
   });
 
+const licenseText = (l: any): string | undefined =>
+  typeof l === 'string'
+    ? l
+    : (l?.content?.id ?? l?.content?.name ?? l?.id ?? l?.code?.id ?? undefined);
+
 /**
- * The blocks of a page, in reading order: the title, the authors, the abstract, the body and
- * the references. The theme renders the title and authors from the frontmatter, and the abstract
- * from the frontmatter or from a part in the body, so they are made into blocks here to be
- * compared like the body.
+ * The metadata a reader sees around the title, as one line: the project's title and short title
+ * (from `config.json`, given as `project` for the index page only, since `myst.yml` sets them
+ * for the whole site), then the page's venue, subject, keywords, date, DOI and license. Null when
+ * there is none.
  */
-export function pageBlocks(json: any): MdNode[] {
+export function metadataBlock(fm: any, project?: any): MdNode | null {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  const items: [string, string | undefined][] = [
+    ['Project title', str(project?.title)],
+    ['Short title', str(project?.short_title)],
+    ['Venue', str(fm.venue?.title) ?? str(fm.venue)],
+    ['Subject', str(fm.subject)],
+    ['Keywords', Array.isArray(fm.keywords) ? fm.keywords.join(', ') || undefined : undefined],
+    ['Date', str(fm.date)],
+    ['DOI', str(fm.doi)],
+    ['License', licenseText(fm.license)],
+  ];
+  const line = items
+    .filter((i): i is [string, string] => !!i[1])
+    .map(([k, v]) => `${k}: ${v}`)
+    .join(' · ');
+  if (!line) return null;
+  // A div, since myst-to-react drops the class of a paragraph.
+  return {
+    type: 'div',
+    identifier: '__metadata',
+    class: 'diff-metadata',
+    children: [{ type: 'paragraph', children: [{ type: 'text', value: line }] }],
+  };
+}
+
+/**
+ * The blocks of a page, in reading order: the title, the authors, the metadata line, the
+ * abstract, the body and the references. The theme renders the title, authors and metadata from
+ * the frontmatter, and the abstract from the frontmatter or from a part in the body, so they are
+ * made into blocks here to be compared like the body. `project` is the site's project, for the
+ * index page.
+ */
+export function pageBlocks(json: any, project?: any): MdNode[] {
   const blocks: MdNode[] = [];
   const fm = json?.frontmatter ?? {};
   if (typeof fm.title === 'string') blocks.push(heading('__title', 1, fm.title));
@@ -202,6 +240,8 @@ export function pageBlocks(json: any): MdNode[] {
       children: [{ type: 'text', value: authors.join(', ') }],
     });
   }
+  const meta = metadataBlock(fm, project);
+  if (meta) blocks.push(meta);
   const abstract = fm.parts?.abstract?.mdast;
   if (abstract) {
     // mystmd wraps a frontmatter abstract in a part block, which brings its own heading.
@@ -267,7 +307,10 @@ export async function loadPage(
   if (r.status === 404 || (r.ok && html)) return null;
   if (!r.ok) throw new Error(`${url.href}: HTTP ${r.status}`);
   const json = await r.json();
-  const blocks = pageBlocks(json);
+  const blocks = pageBlocks(
+    json,
+    slug === site.pages[0]?.slug ? site.config?.projects?.[0] : undefined,
+  );
   await hashImages(blocks, site.root, fetchFn);
   return { json, blocks };
 }
