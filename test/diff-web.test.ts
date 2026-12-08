@@ -37,6 +37,7 @@ import {
   typeAllowed,
 } from '../viewer/web/src/proxy-rules.js';
 import { onRequest, onRequestGet } from '../viewer/web/functions/proxy.js';
+import type { Side } from '../viewer/src/side.js';
 
 describe('parsePrInput', () => {
   it('reads a pull request URL, with or without the scheme or a trailing path', () => {
@@ -207,21 +208,23 @@ const prRoutes = (comments: unknown[], extra: Record<string, unknown> = {}) => (
   ...extra,
 });
 
-async function resolveWith(
-  routes: Record<string, unknown>,
-  sites: string[],
-  sources?: SideSource[],
-) {
+async function contextWith(routes: Record<string, unknown>, sites: string[]) {
   const gh = fakeGh(routes);
   const pr = await readPr({ owner: 'o', repo: 'paper', number: 7 }, gh);
-  const sides = await resolveSides(prContext(pr!, gh, sitesFetch(sites)), sources);
-  return { ...sides, calls: gh.calls };
+  return { ctx: prContext(pr!, gh, sitesFetch(sites)), calls: gh.calls };
 }
 
-describe('resolveSides', () => {
+/** Both sides from deployed sites alone. */
+async function deployedWith(routes: Record<string, unknown>, sites: string[]) {
+  const { ctx, calls } = await contextWith(routes, sites);
+  const [head, base] = await Promise.all([deployedSites.head(ctx), deployedSites.base(ctx)]);
+  return { head, base, calls };
+}
+
+describe('deployedSites', () => {
   it("takes the head from oak's comment and the base from GitHub Pages", async () => {
     const body = previewComment('https://d592ff00.x.pages.dev');
-    const r = await resolveWith(prRoutes([{ body }]), [
+    const r = await deployedWith(prRoutes([{ body }]), [
       'https://d592ff00.x.pages.dev/',
       'https://o.github.io/paper/',
     ]);
@@ -239,7 +242,7 @@ describe('resolveSides', () => {
         { state: 'success', environment_url: 'https://pr-7.x.netlify.app' },
       ],
     });
-    const r = await resolveWith(routes, [
+    const r = await deployedWith(routes, [
       'https://pr-7.x.netlify.app/',
       'https://o.github.io/paper/',
     ]);
@@ -248,7 +251,7 @@ describe('resolveSides', () => {
 
   it('says when the preview is only an artifact', async () => {
     const body = artifactComment('https://github.com/o/paper/actions/runs/1', 'no secrets');
-    const r = await resolveWith(prRoutes([{ body }]), ['https://o.github.io/paper/']);
+    const r = await deployedWith(prRoutes([{ body }]), ['https://o.github.io/paper/']);
     expect(r.head).toMatchObject({
       ok: false,
       problem: expect.stringContaining('downloadable artifact'),
@@ -256,7 +259,7 @@ describe('resolveSides', () => {
   });
 
   it('names the addresses that serve no MyST site', async () => {
-    const r = await resolveWith(prRoutes([{ body: 'see https://broken.pages.dev' }]), []);
+    const r = await deployedWith(prRoutes([{ body: 'see https://broken.pages.dev' }]), []);
     expect(r.head).toMatchObject({
       ok: false,
       problem: expect.stringContaining('https://broken.pages.dev/'),
@@ -268,27 +271,81 @@ describe('resolveSides', () => {
   });
 
   it('says when nothing was found', async () => {
-    const r = await resolveWith(prRoutes([]), []);
+    const r = await deployedWith(prRoutes([]), []);
     expect(r.head).toMatchObject({
       ok: false,
       problem: expect.stringContaining('Found no preview'),
     });
   });
+});
 
-  it('tries the sources in order, so another can be added', async () => {
-    const never: SideSource = {
-      head: async () => ({ ok: false, problem: 'first source: no.' }),
-      base: async () => ({ ok: false, problem: 'first source: no.' }),
+describe('readPr', () => {
+  it('reads the head commit from its fork and the base commit', async () => {
+    const routes = prRoutes([]);
+    routes[`${P}/pulls/7`] = {
+      ...(routes[`${P}/pulls/7`] as object),
+      head: { sha: 'abc', repo: { full_name: 'fork/paper-fork' } },
+      base: { ref: 'main', sha: 'def', repo: { full_name: 'o/paper' } },
     };
-    const r = await resolveWith(
-      prRoutes([]),
-      ['https://o.github.io/paper/'],
-      [never, deployedSites],
-    );
-    expect(r.base).toMatchObject({ ok: true });
-    expect(r.head).toMatchObject({
+    const { ctx } = await contextWith(routes, []);
+    expect(ctx.pr.head).toEqual({ owner: 'fork', repo: 'paper-fork', sha: 'abc' });
+    expect(ctx.pr.base).toEqual({ owner: 'o', repo: 'paper', sha: 'def' });
+  });
+
+  it('has no head repository when the fork was deleted', async () => {
+    const { ctx } = await contextWith(prRoutes([]), []);
+    expect(ctx.pr.head).toBeNull();
+  });
+});
+
+describe('resolveSides', () => {
+  const side = (label: string) =>
+    ({ label, site: { root: new URL(`https://${label.replace(/ /g, '-')}.example/`) } }) as Side;
+  const ok = (label: string) => async () => ({ ok: true as const, side: side(label), via: label });
+  const no = (problem: string) => async () => ({ ok: false as const, problem });
+  const source = (
+    kind: SideSource['kind'],
+    head: SideSource['head'],
+    base: SideSource['base'],
+  ): SideSource => ({ kind, head, base });
+
+  it('takes both sides from the first source that finds both', async () => {
+    const { ctx } = await contextWith(prRoutes([]), []);
+    const later = vi.fn(ok('later'));
+    const r = await resolveSides(ctx, [
+      source('site', ok('preview'), ok('published')),
+      source('source', later, later),
+    ]);
+    expect(r).toMatchObject({ ok: true, kind: 'site', passed: [] });
+    if (r.ok) expect([r.head.side.label, r.base.side.label]).toEqual(['preview', 'published']);
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('never mixes sources: a missing preview renders both sides from source', async () => {
+    const { ctx } = await contextWith(prRoutes([]), []);
+    const r = await resolveSides(ctx, [
+      source('site', no('No preview.'), ok('published')),
+      source('source', ok('head from source'), ok('base from source')),
+    ]);
+    expect(r).toMatchObject({ ok: true, kind: 'source', passed: ['No preview.'] });
+    if (r.ok) expect(r.base.side.label).toBe('base from source');
+  });
+
+  it("gives every source's reasons and what the first found", async () => {
+    const { ctx } = await contextWith(prRoutes([]), []);
+    const published = async () => ({
+      ok: true as const,
+      side: { label: 'p', site: { root: new URL('https://o.github.io/paper/') } } as Side,
+      via: 'GitHub Pages',
+    });
+    const r = await resolveSides(ctx, [
+      source('site', no('No preview.'), published),
+      source('source', no('No myst.yml.'), no('No myst.yml either.')),
+    ]);
+    expect(r).toEqual({
       ok: false,
-      problem: expect.stringMatching(/^first source: no\. Found no preview/),
+      problems: ['No preview.', 'No myst.yml.', 'No myst.yml either.'],
+      found: { base: 'https://o.github.io/paper/' },
     });
   });
 });

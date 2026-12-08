@@ -81,3 +81,19 @@
 .web-via {
   color: #6b7280;
 }
+.web-check {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.web-landing .web-check input {
+  width: auto;
+}
+.web-approx {
+  font-family: system-ui, sans-serif;
+  font-size: 13px;
+  padding: 0.4rem 0.8rem;
+  background: #fffbeb;
+  border-bottom: 1px solid #fcd34d;
+  color: #78350f;
+}

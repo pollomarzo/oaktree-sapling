@@ -7,11 +7,19 @@ The page finds the two sites in the browser, with GitHub's API and no token:
 - The pull request's version: the address in oak's preview comment, else a successful deployment of the pull request's head commit, a commit status that links a preview host, or a preview link in the pull request's comments. The first one that serves a MyST `config.json` is used.
 - The published version: the repository's homepage, else `https://<owner>.github.io/<repo>/`.
 
-GitHub allows 60 requests an hour from one network without a token, and one comparison uses 3 to 8. When the sites cannot be found, the page offers to compare two sites by address.
+## Without a preview
+
+Many pull requests have no preview site: oak attaches some previews to the workflow run as a downloadable artifact, and a plain mystmd repository may publish no preview at all. When either site is missing, the page renders both versions from their MyST source in the browser instead, and says that the result is approximate. Both sides always come from the same kind of source, since a build and a rendering from source differ in ways that are not changes. A checkbox on the form, and a link above the diff, render from source even when there is a preview.
+
+Rendering from source reads the pull request's base commit and head commit (from the fork, for a pull request from a fork) from `raw.githubusercontent.com`, which does not count against GitHub's limit. It reads `myst.yml` and the files it `extends`, the pages of its `toc` (or, without one, the files as mystmd finds them, which takes one more API request per commit), included files and `.bib` files. It parses and transforms them with mystmd's own packages (`myst-parser`, `myst-transforms`, `myst-frontmatter`, `myst-config`, `myst-toc` and `citation-js-utils`, at the versions mystmd 1.12 uses), and looks DOIs up on doi.org. The renderer is downloaded only when it is needed.
+
+It does not run plugins, execute notebooks (a notebook shows its stored outputs), build exports, or add oak's journal settings, and the banner above the diff lists what applies to the pull request. A DOI that cannot be looked up stays an unresolved citation.
+
+GitHub allows 60 requests an hour from one network without a token, and one comparison uses 3 to 10. When the sites cannot be found, the page offers to compare two sites by address.
 
 ## Deploying on Cloudflare Pages
 
-The page is the folder `viewer/web/dist/`, which `npm run build:web` writes at the repository root. The proxy is `viewer/web/functions/proxy.ts`, and Cloudflare finds it because the deploy runs from `viewer/web/`.
+The page is the folder `viewer/web/dist/`, which `npm run build:web` writes at the repository root. The build downloads oak's pinned myst-theme release once, for the stylesheet of pages rendered from source. The proxy is `viewer/web/functions/proxy.ts`, and Cloudflare finds it because the deploy runs from `viewer/web/`.
 
 From a terminal, with Node 22 or later, from the repository root:
 
@@ -40,7 +48,7 @@ With Cloudflare's Git integration, create a Pages project from the repository wi
 
 ## The proxy
 
-The page fetches each site directly, and through `/proxy?url=<address>` when the site sends no CORS headers. After one refused fetch, the page sends every later request to that site through the proxy. The proxy fetches a file only when:
+The page fetches each site directly, and through `/proxy?url=<address>` when the site sends no CORS headers. After one refused fetch, the page sends every later request to that site through the proxy. The proxy fetches a site's file only when:
 
 - the request is a GET, and the address is `https`, with no user name, password or port;
 - the host is a subdomain of `pages.dev`, `github.io`, `netlify.app`, `readthedocs.build` or `readthedocs.io`, or is in `EXTRA_ALLOWED_HOSTS`;
@@ -48,4 +56,6 @@ The page fetches each site directly, and through `/proxy?url=<address>` when the
 - the response is at most 20 MB and arrives within 10 seconds;
 - each redirect, at most 3, leads to an address that passes the same checks.
 
-It sends no cookies or authorization headers, and returns the file with `access-control-allow-origin: *` and a content security policy that stops a proxied page from running scripts. Cloudflare caches each response for 5 minutes.
+It also looks up a DOI's citation when doi.org refuses the browser, with `/proxy?url=<address>&accept=bibtex` or `&accept=csl`. Then the host must be `doi.org`, `api.crossref.org`, `data.crossref.org`, `data.crosscite.org` or `api.datacite.org`, at any path; the proxy sends `Accept: application/x-bibtex` or `Accept: application/vnd.citationstyles.csl+json`, and returns the response only when it is of that type. Redirects, size and time are checked as for site files.
+
+The proxy sends no cookies or authorization headers, and returns the file with `access-control-allow-origin: *` and a content security policy that stops a proxied page from running scripts. Cloudflare caches each response for 5 minutes.

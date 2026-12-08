@@ -1,7 +1,8 @@
 /**
  * The diff website: paste a GitHub pull request of a MyST paper and see its preview beside the
- * published site, or give the two sites' addresses. The state is in the address (`?pr=` or
- * `?base=` and `?head=`, plus `?page=`), so a comparison can be shared as a link.
+ * published site, or give the two sites' addresses. Without a preview, both versions are rendered
+ * from source in the browser. The state is in the address (`?pr=`, `&from=source`, or `?base=`
+ * and `?head=`, plus `?page=`), so a comparison can be shared as a link.
  */
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -9,15 +10,40 @@ import { siteSide, type Side } from '../../src/side.js';
 import { DiffView, errorText, Message } from '../../src/view.js';
 import { proxiedFetch } from './fetch.js';
 import { githubApi, parsePrInput, prParam, RateLimitError, type PrRef } from './github.js';
-import { prContext, readPr, resolveSides, type PrInfo } from './resolve.js';
+import {
+  prContext,
+  readPr,
+  renderedFromSource,
+  resolveSides,
+  type PrInfo,
+  type SideSource,
+} from './resolve.js';
 
 const fetchFn = proxiedFetch();
 const gh = githubApi();
 
 type State =
-  | { phase: 'form'; problems: string[]; pr?: string; base?: string; head?: string }
+  | {
+      phase: 'form';
+      problems: string[];
+      pr?: string;
+      base?: string;
+      head?: string;
+      fromSource?: boolean;
+    }
   | { phase: 'loading'; what: string }
-  | { phase: 'ready'; base: Side; head: Side; pr?: PrInfo; via?: { base: string; head: string } };
+  | {
+      phase: 'ready';
+      base: Side;
+      head: Side;
+      pr?: PrInfo;
+      via?: { base: string; head: string };
+      kind?: SideSource['kind'];
+      /** Why the preview was not used, and what rendering from source left out. */
+      passed?: string[];
+      notes?: string[];
+      forced?: boolean;
+    };
 
 function go(params: Record<string, string>): void {
   location.search = new URLSearchParams(params).toString();
@@ -30,7 +56,7 @@ function rateLimitText(e: RateLimitError): string {
   return `GitHub allows 60 requests an hour from one network without signing in, and they are used up.${when} You can still compare two sites by their addresses.`;
 }
 
-async function fromPr(ref: PrRef): Promise<State> {
+async function fromPr(ref: PrRef, forceSource: boolean): Promise<State> {
   const pr = await readPr(ref, gh);
   const name = `${ref.owner}/${ref.repo}#${ref.number}`;
   if (!pr)
@@ -39,22 +65,27 @@ async function fromPr(ref: PrRef): Promise<State> {
       problems: [`GitHub has no public pull request ${name}.`],
       pr: prParam(ref),
     };
-  const { head, base } = await resolveSides(prContext(pr, gh, fetchFn));
-  if (head.ok && base.ok) {
+  const ctx = prContext(pr, gh, fetchFn);
+  const r = await resolveSides(ctx, forceSource ? [renderedFromSource] : undefined);
+  if (r.ok) {
     return {
       phase: 'ready',
-      base: base.side,
-      head: head.side,
+      base: r.base.side,
+      head: r.head.side,
       pr,
-      via: { base: base.via, head: head.via },
+      via: { base: r.base.via, head: r.head.via },
+      kind: r.kind,
+      passed: r.passed,
+      notes: [...new Set([...(r.head.notes ?? []), ...(r.base.notes ?? [])])],
+      forced: forceSource,
     };
   }
   return {
     phase: 'form',
-    problems: [head, base].flatMap((r) => (r.ok ? [] : [r.problem])),
+    problems: r.problems,
     pr: prParam(ref),
-    ...(base.ok ? { base: base.side.site.root.href } : {}),
-    ...(head.ok ? { head: head.side.site.root.href } : {}),
+    fromSource: forceSource,
+    ...r.found,
   };
 }
 
@@ -93,12 +124,13 @@ function Form(props: Extract<State, { phase: 'form' }>) {
   );
   const [base, setBase] = useState(props.base ?? '');
   const [head, setHead] = useState(props.head ?? '');
+  const [fromSource, setFromSource] = useState(!!props.fromSource);
   const [error, setError] = useState('');
   const manual = !!(props.base || props.head || props.problems.length);
   const submitPr = (e: FormEvent) => {
     e.preventDefault();
     const ref = parsePrInput(pr);
-    if (ref) go({ pr: prParam(ref) });
+    if (ref) go({ pr: prParam(ref), ...(fromSource ? { from: 'source' } : {}) });
     else
       setError(
         'That is not a GitHub pull request address, like https://github.com/owner/repo/pull/12.',
@@ -132,6 +164,14 @@ function Form(props: Extract<State, { phase: 'form' }>) {
         />
         <button type="submit">Compare</button>
       </form>
+      <label className="web-check">
+        <input
+          type="checkbox"
+          checked={fromSource}
+          onChange={(e) => setFromSource(e.target.checked)}
+        />
+        Render both versions from source, even when the pull request has a preview
+      </label>
       {error && <p className="web-error">{error}</p>}
       <details open={manual}>
         <summary>Compare two sites by address</summary>
@@ -159,6 +199,28 @@ function Form(props: Extract<State, { phase: 'form' }>) {
   );
 }
 
+/** Switches a pull request between its preview and rendering from source. */
+function ModeLink(props: { pr: PrInfo; kind?: SideSource['kind']; forced?: boolean }) {
+  const pr = prParam(props.pr.ref);
+  if (props.kind === 'site') {
+    return <a href={`?${new URLSearchParams({ pr, from: 'source' })}`}>Render from source</a>;
+  }
+  if (props.forced) return <a href={`?${new URLSearchParams({ pr })}`}>Use the preview</a>;
+  return null;
+}
+
+function SourceBanner(props: { passed?: string[]; notes?: string[] }) {
+  return (
+    <div className="web-approx" role="note">
+      <strong>Approximate: rendered from source in your browser, not the published build.</strong>
+      {props.passed?.map((p) => (
+        <span key={p}> {p}</span>
+      ))}
+      {!!props.notes?.length && <span> Not done here: {props.notes.join('; ')}.</span>}
+    </div>
+  );
+}
+
 function App() {
   const params = new URLSearchParams(location.search);
   const [state, setState] = useState<State>(() => initialState(params));
@@ -170,7 +232,7 @@ function App() {
       if (pr) {
         const ref = parsePrInput(pr);
         if (!ref) return { phase: 'form', problems: [`"${pr}" is not a pull request.`] };
-        return fromPr(ref);
+        return fromPr(ref, params.get('from') === 'source');
       }
       return fromAddresses(params.get('base')!, params.get('head')!);
     };
@@ -180,7 +242,7 @@ function App() {
         problems: [
           e instanceof RateLimitError ? rateLimitText(e) : `Could not compare: ${errorText(e)}`,
         ],
-        ...(pr ? { pr } : {}),
+        ...(pr ? { pr, fromSource: params.get('from') === 'source' } : {}),
       }),
     );
   }, []);
@@ -204,12 +266,14 @@ function App() {
             {state.pr.title}
           </span>
         )}
-        {state.via && (
+        {state.via && state.kind === 'site' && (
           <span className="web-via">
             preview from {state.via.head}, published site from {state.via.base}
           </span>
         )}
+        {state.pr && <ModeLink pr={state.pr} kind={state.kind} forced={state.forced} />}
       </header>
+      {state.kind === 'source' && <SourceBanner passed={state.passed} notes={state.notes} />}
       <DiffView base={state.base} head={state.head} slug={params.get('page')} onSlug={onSlug} />
     </div>
   );
