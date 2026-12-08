@@ -24,6 +24,7 @@
     "format:check": "prettier --check .",
     "bundle": "node scripts/bundle.mjs",
     "build:fixture": "node scripts/build-fixture.mjs",
+    "build:web": "node scripts/build-web.mjs",
     "fetch:typst": "scripts/fetch-typst.sh",
     "docs": "cd docs && npx -y mystmd@1.12.0 start",
     "docs:build": "cd docs && npx -y mystmd@1.12.0 build --html --strict",

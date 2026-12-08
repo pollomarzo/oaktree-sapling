@@ -1,0 +1,83 @@
+/* The website's own pages: the form, and the header above the diff (diff.css styles the diff). */
+.web-landing,
+.web-header {
+  font-family: system-ui, sans-serif;
+  color: #1f2937;
+}
+.web-landing {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 3rem 1rem;
+  line-height: 1.5;
+}
+.web-landing h1 {
+  font-size: 1.6rem;
+  margin: 0 0 0.75rem;
+}
+.web-landing input {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  width: 100%;
+  box-sizing: border-box;
+}
+.web-landing button {
+  font: inherit;
+  padding: 0.45rem 1rem;
+  border: 1px solid #1d4ed8;
+  border-radius: 4px;
+  background: #2563eb;
+  color: white;
+  cursor: pointer;
+}
+.web-row {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1.5rem 0 0.5rem;
+}
+.web-landing details {
+  margin-top: 2rem;
+}
+.web-landing summary {
+  cursor: pointer;
+  color: #374151;
+}
+.web-landing label {
+  display: block;
+  margin: 0.75rem 0;
+  font-size: 0.9rem;
+  color: #374151;
+}
+.web-problems {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  border-radius: 4px;
+  padding: 0 1rem;
+  margin-top: 1rem;
+}
+.web-error {
+  color: #b91c1c;
+}
+.web-app {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+.web-app .diff-app {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+.web-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: baseline;
+  padding: 0.4rem 0.8rem;
+  font-size: 13px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.web-via {
+  color: #6b7280;
+}

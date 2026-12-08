@@ -12,5 +12,11 @@
     "skipLibCheck": true,
     "isolatedModules": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "web/src/**/*.ts",
+    "web/src/**/*.tsx",
+    "web/functions/**/*.ts"
+  ]
 }

@@ -1,0 +1,10 @@
+# The diff website on Cloudflare Pages: the static files in dist/ (npm run build:web at the
+# repository root) and the proxy in functions/. README.md has the deploy steps.
+name = "myst-diff"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-09-01"
+
+[vars]
+# Custom domains of published papers that the proxy may also fetch, separated by commas;
+# "*.example.org" allows its subdomains.
+EXTRA_ALLOWED_HOSTS = ""

@@ -8,3 +8,6 @@ _build/
 # it write one, with absolute paths to THIS checkout. Tracking it dirties the tree on every
 # `npm test` from a different path, which cut-engine-release.sh refuses to release from.
 myst.oak.yml
+
+# Local state of `wrangler pages dev` for the diff website (viewer/web).
+.wrangler/
