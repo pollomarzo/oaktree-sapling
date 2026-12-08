@@ -932,6 +932,12 @@ describe('the conformance workflow cannot pass without a result', () => {
     expect(cut).toContain('git add -f dist/cli.cjs dist/THIRD-PARTY-LICENSES.txt');
   });
 
+  it('commits the diff viewer, which deploy-preview copies from the checkout', () => {
+    // The folder holds the viewer's own THIRD-PARTY-LICENSES.txt.
+    const cut = read('scripts/cut-engine-release.sh');
+    expect(cut).toMatch(/^git add -f .* dist\/diff-viewer /m);
+  });
+
   it('does not leave a pushed tag without its release', () => {
     // A runnable engine is a release ([R57]); a bare tag also burns the version.
     const cut = read('scripts/cut-engine-release.sh');

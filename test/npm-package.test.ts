@@ -71,6 +71,19 @@ describe.skipIf(bundleState() === 'absent')('the npm tarball', () => {
     expect(text).not.toContain('@wordpress/');
   });
 
+  it('carries the diff viewer that deploy-preview copies, with its licenses', () => {
+    const viewer = join(pkgDir, 'dist', 'diff-viewer');
+    expect(readdirSync(viewer).sort()).toEqual([
+      'THIRD-PARTY-LICENSES.txt',
+      'diff.css',
+      'index.html',
+      'main.js',
+    ]);
+    const text = readFileSync(join(viewer, 'THIRD-PARTY-LICENSES.txt'), 'utf8');
+    expect(text).toMatch(/^myst-to-react@\S+\nLicense: MIT\n/m);
+    expect(text).toMatch(/^react@\S+\nLicense: MIT\n/m);
+  });
+
   it("keeps citeproc's copyright notice at the top of dist/cli.cjs", () => {
     const head = readFileSync(join(pkgDir, 'dist', 'cli.cjs'), 'utf8').slice(0, 500);
     expect(head).toContain('Copyright (c) 2009-2019 Frank Bennett');

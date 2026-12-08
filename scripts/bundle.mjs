@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Builds dist/cli.cjs from src/cli.ts and writes dist/THIRD-PARTY-LICENSES.txt beside it.
+ * Builds dist/cli.cjs from src/cli.ts, and the diff viewer that `oak deploy-preview` adds to a
+ * preview from viewer/ into dist/diff-viewer/, each with a THIRD-PARTY-LICENSES.txt beside it.
  * `npm run bundle` runs it. OAK_VERSION sets the version the bundle reports; the release script
  * sets it to the tag.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -52,4 +53,34 @@ const { metafile } = await build({
   absWorkingDir: engineDir,
 });
 writeFileSync(join(engineDir, 'dist/meta.json'), JSON.stringify(metafile));
-writeLicenses(metafile, engineDir);
+writeLicenses(metafile, engineDir, {
+  outFile: 'dist/THIRD-PARTY-LICENSES.txt',
+  bundle: 'dist/cli.cjs',
+});
+
+// The viewer is static files: `writeDiffViewer` in src/preview.ts copies the folder into the site.
+const viewerOut = join(engineDir, 'dist/diff-viewer');
+rmSync(viewerOut, { recursive: true, force: true });
+mkdirSync(viewerOut, { recursive: true });
+const viewer = await build({
+  entryPoints: [join(engineDir, 'viewer/src/main.tsx')],
+  outfile: join(viewerOut, 'main.js'),
+  bundle: true,
+  platform: 'browser',
+  format: 'esm',
+  jsx: 'automatic',
+  minify: true,
+  metafile: true,
+  banner: { js: '/* The licenses of all bundled packages are in THIRD-PARTY-LICENSES.txt. */' },
+  // highlight.js would add about 1 MB in a chunk per language; viewer/src/plain-code.tsx says why.
+  alias: { 'react-syntax-highlighter': join(engineDir, 'viewer/src/plain-code.tsx') },
+  define: { 'process.env.NODE_ENV': '"production"' },
+  absWorkingDir: engineDir,
+});
+for (const file of ['index.html', 'diff.css']) {
+  copyFileSync(join(engineDir, 'viewer', file), join(viewerOut, file));
+}
+writeLicenses(viewer.metafile, engineDir, {
+  outFile: 'dist/diff-viewer/THIRD-PARTY-LICENSES.txt',
+  bundle: 'main.js',
+});

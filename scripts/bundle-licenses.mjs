@@ -1,8 +1,9 @@
 /**
- * Writes dist/THIRD-PARTY-LICENSES.txt: the license of every npm package esbuild put into
- * dist/cli.cjs, so the copyright and license texts travel with the bundle. scripts/bundle.mjs
- * calls {@link writeLicenses} with the build's metafile. Fails when a package has neither a
- * license file nor a `license` field in its package.json.
+ * Writes a THIRD-PARTY-LICENSES.txt beside a bundle: the license of every npm package esbuild put
+ * into it, so the copyright and license texts travel with the bundle. scripts/bundle.mjs calls
+ * {@link writeLicenses} with each build's metafile, for dist/cli.cjs and for the diff viewer in
+ * dist/diff-viewer/. Fails when a package has neither a license file nor a `license` field in its
+ * package.json.
  */
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -36,9 +37,10 @@ const LICENSE_FIXES = {
 
 /**
  * Takes each metafile input under node_modules/ and copies its package's LICENSE, LICENCE,
- * COPYING and NOTICE files, with a source link from its `repository` field.
+ * COPYING and NOTICE files, with a source link from its `repository` field, to
+ * `<engineDir>/<outFile>`. `bundle` names the bundled file in the header.
  */
-export function writeLicenses(metafile, engineDir) {
+export function writeLicenses(metafile, engineDir, { outFile, bundle }) {
   // The package dir is the path up to the last node_modules/ segment plus the package name.
   const pkgDirs = new Set();
   for (const input of Object.keys(metafile.inputs)) {
@@ -82,11 +84,11 @@ export function writeLicenses(metafile, engineDir) {
     )
     .join('\n\n');
   writeFileSync(
-    join(engineDir, 'dist', 'THIRD-PARTY-LICENSES.txt'),
-    `Third-party npm packages bundled into dist/cli.cjs, each with its version, license and source.\n\n${body}\n`,
+    join(engineDir, outFile),
+    `Third-party npm packages bundled into ${bundle}, each with its version, license and source.\n\n${body}\n`,
   );
 
-  console.error(`Wrote ${sorted.length} package licenses to dist/THIRD-PARTY-LICENSES.txt`);
+  console.error(`Wrote ${sorted.length} package licenses to ${outFile}`);
   if (noFile.length > 0) {
     console.error(`No license file, license field only: ${noFile.join(', ')}`);
   }
