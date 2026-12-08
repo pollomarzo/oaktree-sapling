@@ -2,10 +2,11 @@
  * `oak deploy-preview` [R26]. Missing secrets, a Cloudflare outage or a bad journal.yml all fall
  * back to a comment linking the build artifact; the run fails only when the pull request check
  * refuses or a gh call fails. It is Stage 2: it runs in the trusted `workflow_run` job, which can
- * write to the pull request, and acts on what Stage 1 built. Cloudflare and gh are injected; the
- * real ones are in gh.ts.
+ * write to the pull request, and acts on what Stage 1 built. A Cloudflare preview also gets a
+ * page at `_diff/` that compares it with the published paper (viewer/). Cloudflare and gh are
+ * injected; the real ones are in gh.ts.
  */
-import { existsSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { readJournalConfig } from './yaml-io.js';
@@ -119,6 +120,42 @@ export function previewBranch(pattern: string, repo: string, pr: string): string
   return slug(withPr.replaceAll('{repo}', name)).slice(0, BRANCH_MAX).replace(/-+$/g, '');
 }
 
+/** The folder of the diff viewer in a preview: `<preview>/_diff/`. */
+export const DIFF_DIR = '_diff';
+
+/**
+ * Copies the built diff viewer from `viewerDir` into `<siteDir>/_diff/`, replacing any `_diff/`
+ * the build artifact has, and writes `base.json` beside it naming `baseUrl`, the site the viewer
+ * compares the preview with (`readBaseRoot` in viewer/src/load.ts).
+ */
+export function writeDiffViewer(siteDir: string, viewerDir: string, baseUrl: string): void {
+  const out = join(siteDir, DIFF_DIR);
+  rmSync(out, { recursive: true, force: true });
+  cpSync(viewerDir, out, { recursive: true });
+  writeFileSync(join(out, 'base.json'), JSON.stringify({ base: baseUrl }) + '\n');
+}
+
+/** Adds the diff viewer to the site and returns true, or says why on stderr and returns false. */
+function addDiffViewer(siteDir: string, viewer: DeployPreviewInput['diffViewer']): boolean {
+  let skipped: string | undefined;
+  if (!viewer?.baseUrl) skipped = msg.workflow.diffViewerNoBase;
+  else if (!existsSync(join(viewer.dir, 'index.html')))
+    skipped = msg.workflow.diffViewerNotBuilt(viewer.dir);
+  else {
+    try {
+      writeDiffViewer(siteDir, viewer.dir, viewer.baseUrl);
+      return true;
+    } catch (e) {
+      skipped = firstLine(e);
+    }
+  }
+  process.stderr.write(msg.workflow.diffViewerSkipped(skipped) + '\n');
+  return false;
+}
+
+/** The diff page of a preview at `url`. */
+export const diffUrl = (url: string): string => `${url.replace(/\/+$/, '')}/${DIFF_DIR}/`;
+
 export type PreviewPlan =
   | { mode: 'cloudflare'; accountId: string; apiToken: string; projectName: string; branch: string }
   | { mode: 'artifact'; reason: string };
@@ -150,8 +187,9 @@ export function planPreview(input: {
   };
 }
 
-export function previewComment(url: string): string {
-  return [stickyMarker(STICKY_PREVIEW), msg.pr.previewDeployed(url)].join('\n');
+/** The comment for a deployed preview; `diff`, the diff page's URL, when the site has one. */
+export function previewComment(url: string, diff?: string): string {
+  return [stickyMarker(STICKY_PREVIEW), msg.pr.previewDeployed(url, diff)].join('\n');
 }
 
 export function artifactComment(runUrl: string, reason: string): string {
@@ -180,6 +218,9 @@ export interface DeployPreviewInput {
   verifiedHead?: string;
   /** `--paper`, checked against the artifact's `.paper` ({@link resolvePaperDir}). */
   paper?: string;
+  /** The built diff viewer (`diffViewerDir`), and the published site of the default branch that
+   *  it compares with; without a `baseUrl` the preview gets no diff page. */
+  diffViewer?: { dir: string; baseUrl?: string };
 }
 
 export interface PreviewDeps {
@@ -226,6 +267,9 @@ export async function cmdDeployPreview(
 
   let outcome: Record<string, unknown>;
   if (plan.mode === 'cloudflare') {
+    // Only a hosted preview gets the diff page: opened from a downloaded artifact, the page
+    // cannot fetch the sites it compares.
+    const withDiff = addDiffViewer(siteDir, input.diffViewer);
     try {
       const url = await deps.deployer.deploy({
         dir: siteDir,
@@ -234,8 +278,14 @@ export async function cmdDeployPreview(
         projectName: plan.projectName,
         branch: plan.branch,
       });
-      deps.gh.sticky(repoRoot, pr, STICKY_PREVIEW, previewComment(url));
-      outcome = { preview: 'cloudflare', url, branch: plan.branch };
+      const diff = withDiff ? diffUrl(url) : undefined;
+      deps.gh.sticky(repoRoot, pr, STICKY_PREVIEW, previewComment(url, diff));
+      outcome = {
+        preview: 'cloudflare',
+        url,
+        branch: plan.branch,
+        ...(diff ? { diffUrl: diff } : {}),
+      };
     } catch (e) {
       // A Cloudflare failure still gives the reviewer the artifact link. A gh failure below is
       // not caught; it throws.

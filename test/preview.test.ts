@@ -1,10 +1,17 @@
 /**
  * deploy-preview, with fakes for Cloudflare, git and gh: a failed Cloudflare deploy falls back
- * to an artifact link, `.pr-number` is removed before serving [R26], and Cloudflare settings
- * come from journal.yml.
+ * to an artifact link, `.pr-number` is removed before serving [R26], Cloudflare settings come
+ * from journal.yml, and a Cloudflare preview gets the diff page.
  */
 import { describe, it, expect } from 'vitest';
-import { mkdtempSync, writeFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs';
+import {
+  mkdtempSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { takePrNumber } from '../src/artifact.js';
@@ -16,6 +23,7 @@ import {
   artifactComment,
   loadJournalPreview,
   cmdDeployPreview,
+  writeDiffViewer,
   STICKY_PREVIEW,
   type PagesDeployer,
   type GhPr,
@@ -222,6 +230,11 @@ describe('comment bodies', () => {
     const b = previewComment('https://x.pages.dev');
     expect(b).toContain(`oak-sticky: ${STICKY_PREVIEW}`);
     expect(b).toContain('https://x.pages.dev');
+    expect(b).not.toContain('_diff');
+  });
+  it('the preview comment links the diff page when there is one', () => {
+    const b = previewComment('https://x.pages.dev', 'https://x.pages.dev/_diff/');
+    expect(b).toContain('side by side: https://x.pages.dev/_diff/');
   });
   it('the artifact comment has the marker, the run URL and the reason', () => {
     const b = artifactComment('https://gh/o/r/actions', 'no secrets');
@@ -267,6 +280,35 @@ describe('loadJournalPreview', () => {
   });
 });
 
+/** A stand-in for dist/diff-viewer, the built viewer. */
+function builtViewer(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'oak-viewer-'));
+  writeFileSync(join(dir, 'index.html'), '<div id="root"></div>');
+  writeFileSync(join(dir, 'main.js'), '');
+  return dir;
+}
+
+describe('writeDiffViewer', () => {
+  it('copies the viewer to _diff/ and names the base site in base.json', () => {
+    const site = siteWithPr(null);
+    writeDiffViewer(site, builtViewer(), 'https://o.github.io/r/');
+    expect(readdirSync(join(site, '_diff')).sort()).toEqual(['base.json', 'index.html', 'main.js']);
+    expect(JSON.parse(readFileSync(join(site, '_diff', 'base.json'), 'utf8'))).toEqual({
+      base: 'https://o.github.io/r/',
+    });
+  });
+
+  it("replaces a _diff/ that the pull request's build put in the site", () => {
+    const site = siteWithPr(null);
+    mkdirSync(join(site, '_diff'));
+    writeFileSync(join(site, '_diff', 'base.json'), '{"base":"https://other.example/"}');
+    writeFileSync(join(site, '_diff', 'extra.js'), '');
+    writeDiffViewer(site, builtViewer(), 'https://o.github.io/r/');
+    expect(existsSync(join(site, '_diff', 'extra.js'))).toBe(false);
+    expect(readFileSync(join(site, '_diff', 'base.json'), 'utf8')).toContain('o.github.io');
+  });
+});
+
 /* --------------------------------------------------------------------------
  * Orchestration: cmdDeployPreview
  * ------------------------------------------------------------------------ */
@@ -296,6 +338,69 @@ describe('cmdDeployPreview', () => {
       true,
     );
     expect(existsSync(join(dir, '.pr-number'))).toBe(false); // stripped
+  });
+
+  it('adds the diff page to a Cloudflare preview and links it in the comment', async () => {
+    const dir = siteWithPr('7');
+    let deployedBase: unknown;
+    const snoop: PagesDeployer = {
+      async deploy(opts) {
+        deployedBase = JSON.parse(readFileSync(join(opts.dir, '_diff', 'base.json'), 'utf8'));
+        return 'https://paper-repo-7.pages.dev/';
+      },
+    };
+    const { gh, stickies } = fakeGh();
+    const out = await cmdDeployPreview(
+      baseInput(dir, {
+        journalRoot: journalCf(dir),
+        diffViewer: { dir: builtViewer(), baseUrl: 'https://o.github.io/r/' },
+      }),
+      { deployer: snoop, gh },
+    );
+    expect(deployedBase).toEqual({ base: 'https://o.github.io/r/' });
+    expect(out.result.diffUrl).toBe('https://paper-repo-7.pages.dev/_diff/');
+    expect(stickies[0]!.body).toContain('https://paper-repo-7.pages.dev/_diff/');
+  });
+
+  it('deploys without the diff page when the published site is unknown', async () => {
+    const dir = siteWithPr('7');
+    const { gh, stickies } = fakeGh();
+    const out = await cmdDeployPreview(
+      baseInput(dir, { journalRoot: journalCf(dir), diffViewer: { dir: builtViewer() } }),
+      { deployer: okDeployer(), gh },
+    );
+    expect(out.exitCode).toBe(0);
+    expect(out.result.preview).toBe('cloudflare');
+    expect(existsSync(join(dir, '_diff'))).toBe(false);
+    expect(stickies[0]!.body).not.toContain('_diff');
+  });
+
+  it('deploys without the diff page when this oak has no built viewer', async () => {
+    const dir = siteWithPr('7');
+    const { gh, stickies } = fakeGh();
+    const out = await cmdDeployPreview(
+      baseInput(dir, {
+        journalRoot: journalCf(dir),
+        diffViewer: { dir: join(dir, 'no-viewer'), baseUrl: 'https://o.github.io/r/' },
+      }),
+      { deployer: okDeployer(), gh },
+    );
+    expect(out.result.preview).toBe('cloudflare');
+    expect(stickies[0]!.body).not.toContain('_diff');
+  });
+
+  it('adds no diff page to an artifact preview, which is opened from disk', async () => {
+    const dir = siteWithPr('7');
+    const { gh, stickies } = fakeGh();
+    await cmdDeployPreview(
+      baseInput(dir, {
+        cf: {},
+        diffViewer: { dir: builtViewer(), baseUrl: 'https://o.github.io/r/' },
+      }),
+      { deployer: okDeployer(), gh },
+    );
+    expect(existsSync(join(dir, '_diff'))).toBe(false);
+    expect(stickies[0]!.body).not.toContain('_diff');
   });
 
   it('falls back to an artifact comment when the Cloudflare deploy throws', async () => {

@@ -1061,12 +1061,15 @@ export function stickyMarker(header: string): string {
 }
 
 export const pr = {
-  previewDeployed: (url: string): string =>
+  previewDeployed: (url: string, diffUrl?: string): string =>
     [
       '**Preview deployed** 🚀',
       '',
       `${url}`,
       '',
+      ...(diffUrl
+        ? [`Changes compared with the published paper, side by side: ${diffUrl}`, '']
+        : []),
       '_Updated on every push to this pull request._',
     ].join('\n'),
 
@@ -1624,6 +1627,10 @@ export const workflow = {
   noPrNumber: 'deploy-preview: no .pr-number in artifact; nothing to preview.',
   previewStripped: (names: string[]): string =>
     `deploy-preview: removed Cloudflare Pages control files before serving (${names.join(', ')}).`,
+  diffViewerNoBase: "the published site's address needs the repository (pass --repo)",
+  diffViewerNotBuilt: (dir: string): string => `no built diff viewer in ${dir}`,
+  diffViewerSkipped: (why: string): string =>
+    `deploy-preview: the preview has no diff page: ${why}.`,
 
   // post-checks
   postChecksArgs:

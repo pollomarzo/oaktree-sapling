@@ -22,6 +22,7 @@ import type { JournalStamp } from './schema.js';
 import type { ZenodoApi } from './zenodo.js';
 import type { ReleaseOutcome, SubcommandRun } from './release.js';
 import type { HandoffContext, HandoffDeps, HandoffVerb, PaperVerb } from './pinned.js';
+import { diffViewerDir } from './assets.js';
 import * as msg from './messages.js';
 import { annotate, inCI, UserError } from './messages.js';
 import { readDoc } from './yaml-io.js';
@@ -1057,12 +1058,16 @@ async function cmdDeployPreview(argv: string[]): Promise<number> {
   const siteDir = resolve(positionals[0] ?? 'site');
   const paper = a.paper;
   const journal = await resolveJournalRoot(a, resolve(paper ?? '.'), 'deploy-preview');
+  const journalRoot = 'error' in journal ? null : journal.root;
+  const repo = gh.currentRepo(a.repo);
+  // The address that the deposit's Project Website link uses.
+  const { defaultSiteUrl } = await import('./zenodo.js');
   const out = await preview.cmdDeployPreview(
     {
       siteDir,
       repoRoot: resolve('.'),
-      journalRoot: 'error' in journal ? { problem: journal.error } : journal.root,
-      repo: gh.currentRepo(a.repo),
+      journalRoot: 'error' in journal ? { problem: journal.error } : journalRoot,
+      repo,
       serverUrl: process.env.GITHUB_SERVER_URL ?? 'https://github.com',
       artifactRunId: process.env.PAPER_BUILD_RUN_ID,
       cf: {
@@ -1071,6 +1076,10 @@ async function cmdDeployPreview(argv: string[]): Promise<number> {
       },
       verifiedHead: a['verified-head'] ?? eventHeadSha(process.env),
       paper,
+      diffViewer: {
+        dir: diffViewerDir(engineRoot()),
+        baseUrl: defaultSiteUrl(repo, journalRoot),
+      },
     },
     { deployer: gh.realPagesDeployer, gh: gh.realGhPr },
   );
