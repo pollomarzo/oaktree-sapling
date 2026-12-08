@@ -6,11 +6,12 @@
  * sets it to the tag.
  */
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { writeLicenses } from './bundle-licenses.mjs';
+import { buildViewer } from './viewer-build.mjs';
 
 const engineDir = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(engineDir, path), 'utf8');
@@ -59,28 +60,8 @@ writeLicenses(metafile, engineDir, {
 });
 
 // The viewer is static files: `writeDiffViewer` in src/preview.ts copies the folder into the site.
-const viewerOut = join(engineDir, 'dist/diff-viewer');
-rmSync(viewerOut, { recursive: true, force: true });
-mkdirSync(viewerOut, { recursive: true });
-const viewer = await build({
-  entryPoints: [join(engineDir, 'viewer/src/main.tsx')],
-  outfile: join(viewerOut, 'main.js'),
-  bundle: true,
-  platform: 'browser',
-  format: 'esm',
-  jsx: 'automatic',
-  minify: true,
-  metafile: true,
-  banner: { js: '/* The licenses of all bundled packages are in THIRD-PARTY-LICENSES.txt. */' },
-  // highlight.js would add about 1 MB in a chunk per language; viewer/src/plain-code.tsx says why.
-  alias: { 'react-syntax-highlighter': join(engineDir, 'viewer/src/plain-code.tsx') },
-  define: { 'process.env.NODE_ENV': '"production"' },
-  absWorkingDir: engineDir,
-});
-for (const file of ['index.html', 'diff.css']) {
-  copyFileSync(join(engineDir, 'viewer', file), join(viewerOut, file));
-}
-writeLicenses(viewer.metafile, engineDir, {
-  outFile: 'dist/diff-viewer/THIRD-PARTY-LICENSES.txt',
-  bundle: 'main.js',
+await buildViewer(engineDir, {
+  entry: 'viewer/src/main.tsx',
+  outDir: 'dist/diff-viewer',
+  files: ['viewer/index.html', 'viewer/diff.css'],
 });

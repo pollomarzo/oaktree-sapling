@@ -11,11 +11,14 @@ import { changeOps, diffBlocks, tokenize, type MdNode } from '../viewer/src/diff
 import {
   hashImages,
   loadPage,
+  markChangedPages,
   pageBlocks,
+  pairPages,
   readBaseRoot,
   readSite,
   resolveAsset,
   type Fetch,
+  type Site,
 } from '../viewer/src/load.js';
 
 const text = (value: string): MdNode => ({ type: 'text', value });
@@ -266,6 +269,15 @@ describe('pageBlocks', () => {
     expect(blocks[1]!.children).toEqual([text('Ada Fixture, Bo Fixture')]);
   });
 
+  it('gives a frontmatter abstract that mystmd wrapped in a part one heading', () => {
+    const abstract = { type: 'block', data: { part: 'abstract' }, children: [para('In short.')] };
+    const json = {
+      frontmatter: { parts: { abstract: { mdast: { type: 'root', children: [abstract] } } } },
+    };
+    const blocks = pageBlocks(json);
+    expect(blocks.map((b) => b.identifier ?? b.type)).toEqual(['__part-abstract', 'paragraph']);
+  });
+
   it('gives an abstract written in the body a heading', () => {
     const json = {
       mdast: {
@@ -368,5 +380,32 @@ describe('readBaseRoot', () => {
       'https://pr-7.x.pages.dev/_diff/base.json': { base: 'https://owner.github.io/repo' },
     });
     expect((await readBaseRoot(viewer, fetchFn)).href).toBe('https://owner.github.io/repo/');
+  });
+});
+
+describe('pairPages and markChangedPages', () => {
+  const site = (index: string, ...slugs: string[]): Site => ({
+    root: new URL('https://x.github.io/r/'),
+    config: {},
+    pages: [index, ...slugs].map((slug) => ({ slug, title: slug })),
+  });
+
+  it('pairs the index pages, and marks pages only one side has', () => {
+    const pairs = pairPages(site('intro', 'methods', 'old'), site('index', 'methods', 'new'));
+    expect(pairs.map((p) => [p.key, p.baseSlug, p.headSlug, p.status])).toEqual([
+      ['index', 'intro', 'index', 'same'],
+      ['methods', 'methods', 'methods', 'same'],
+      ['new', undefined, 'new', 'added'],
+      ['old', 'old', undefined, 'removed'],
+    ]);
+  });
+
+  it('marks a page whose source hash differs as changed', async () => {
+    const pairs = pairPages(site('index', 'a', 'b'), site('index', 'a', 'b'));
+    const base = async (slug: string) => `h-${slug}`;
+    const head = async (slug: string) => (slug === 'b' ? 'h-b2' : `h-${slug}`);
+    const marked = await markChangedPages(pairs, base, head);
+    expect(marked.map((p) => p.status)).toEqual(['same', 'same', 'changed']);
+    expect(await markChangedPages(pairs, base, head, 2)).toBe(pairs);
   });
 });

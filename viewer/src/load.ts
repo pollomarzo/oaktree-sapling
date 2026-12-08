@@ -1,7 +1,7 @@
 /**
- * Reads the two MyST sites the viewer compares: the pull request's preview, which serves the
- * viewer at `_diff/`, and the default branch's GitHub Pages site, named in `_diff/base.json`.
- * `fetch` is a parameter, so the tests run offline.
+ * Reads the MyST sites that the viewer compares: their `config.json`, page JSON, images and
+ * stylesheets. `fetch` is a parameter, so the tests run offline and the website can fall back to
+ * its proxy.
  */
 import type { MdNode } from './diff.js';
 
@@ -66,6 +66,86 @@ export async function readSite(root: URL, fetchFn: Fetch = fetch): Promise<Site>
 /** The URL of the JSON of page `slug`. */
 export const pageJsonUrl = (site: Site, slug: string): URL => new URL(`${slug}.json`, site.root);
 
+export type PageStatus = 'same' | 'added' | 'removed' | 'changed';
+
+/** One page of the comparison: its slug on each side that has it. */
+export interface PagePair {
+  /** The head's slug, else the base's. */
+  key: string;
+  title: string;
+  baseSlug?: string;
+  headSlug?: string;
+  status: PageStatus;
+}
+
+/**
+ * The pages of both sites, in the head's order, then the pages that only the base has. The two
+ * index pages are one pair whatever their slugs.
+ */
+export function pairPages(base: Site, head: Site): PagePair[] {
+  const [baseIndex, ...baseRest] = base.pages;
+  const [headIndex, ...headRest] = head.pages;
+  const pairs: PagePair[] = [
+    {
+      key: headIndex!.slug,
+      title: headIndex!.title,
+      baseSlug: baseIndex!.slug,
+      headSlug: headIndex!.slug,
+      status: 'same',
+    },
+  ];
+  const inBase = new Set(baseRest.map((p) => p.slug));
+  const inHead = new Set(headRest.map((p) => p.slug));
+  for (const p of headRest) {
+    const both = inBase.has(p.slug);
+    pairs.push({
+      key: p.slug,
+      title: p.title,
+      headSlug: p.slug,
+      ...(both ? { baseSlug: p.slug } : {}),
+      status: both ? 'same' : 'added',
+    });
+  }
+  for (const p of baseRest) {
+    if (!inHead.has(p.slug))
+      pairs.push({ key: p.slug, title: p.title, baseSlug: p.slug, status: 'removed' });
+  }
+  return pairs;
+}
+
+/** The `sha256` that myst writes in the JSON of page `slug`, a hash of the page's source. */
+export async function pageHash(site: Site, slug: string, fetchFn: Fetch = fetch) {
+  const r = await fetchFn(pageJsonUrl(site, slug).href);
+  const sha = r.ok ? (await r.json())?.sha256 : undefined;
+  return typeof sha === 'string' ? sha : undefined;
+}
+
+type Hash = (slug: string) => Promise<string | undefined>;
+
+/**
+ * `pairs` with each page on both sides marked `changed` when its two hashes differ. It reads every
+ * page of both sides, so above `limit` pages it returns `pairs` as they are.
+ */
+export async function markChangedPages(
+  pairs: PagePair[],
+  baseHash: Hash,
+  headHash: Hash,
+  limit = 40,
+): Promise<PagePair[]> {
+  if (pairs.length > limit) return pairs;
+  return Promise.all(
+    pairs.map(async (p) => {
+      if (p.status !== 'same' || !p.baseSlug || !p.headSlug) return p;
+      try {
+        const [a, b] = await Promise.all([baseHash(p.baseSlug), headHash(p.headSlug)]);
+        return a && b && a !== b ? { ...p, status: 'changed' as const } : p;
+      } catch {
+        return p;
+      }
+    }),
+  );
+}
+
 /**
  * An asset URL from a page's JSON, made absolute. A site built for GitHub Pages writes its base
  * path into the URL (`/<repo>/build/x.png`), and a preview, built for the domain root, does not.
@@ -124,8 +204,10 @@ export function pageBlocks(json: any): MdNode[] {
   }
   const abstract = fm.parts?.abstract?.mdast;
   if (abstract) {
-    blocks.push(partHeading('abstract'));
-    blocks.push(...topLevel(abstract.children));
+    // mystmd wraps a frontmatter abstract in a part block, which brings its own heading.
+    const parts = topLevel(abstract.children);
+    if (parts[0]?.identifier !== '__part-abstract') blocks.push(partHeading('abstract'));
+    blocks.push(...parts);
   }
   blocks.push(...topLevel(json?.mdast?.children));
   const cite = json?.references?.cite;
@@ -180,7 +262,9 @@ export async function loadPage(
 ): Promise<Page | null> {
   const url = pageJsonUrl(site, slug);
   const r = await fetchFn(url.href);
-  if (r.status === 404) return null;
+  // Cloudflare Pages answers a missing file with the site's index.html and a 200.
+  const html = r.headers.get('content-type')?.startsWith('text/html');
+  if (r.status === 404 || (r.ok && html)) return null;
   if (!r.ok) throw new Error(`${url.href}: HTTP ${r.status}`);
   const json = await r.json();
   const blocks = pageBlocks(json);
