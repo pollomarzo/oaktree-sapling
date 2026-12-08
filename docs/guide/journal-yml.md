@@ -106,4 +106,4 @@ Each pull request to a paper gets a preview of its website, by default as a down
      cf_project_name: <your-pages-project>
    ```
 
-All papers share the project, and each pull request gets its own address in it. If any of these is missing, or the deploy fails, the pull request gets the downloadable copy and the comment says why.
+All papers share the project, and each pull request gets its own address in it. The comment also links a page that shows the pull request's version beside the published paper, with the changes marked. If any of these is missing, or the deploy fails, the pull request gets the downloadable copy and the comment says why.

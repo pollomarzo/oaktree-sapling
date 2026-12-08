@@ -208,6 +208,8 @@ It reads the pull request's number from a file the build left in the site, and r
 
 With `preview.provider: cloudflare` and `preview.cf_project_name` in [`journal.yml`](files.md#file-journal-yml), and both Cloudflare secrets set, it deploys the site to Cloudflare Pages and comments the preview's address on the pull request. Otherwise the comment links the build's artifact and says why. A failed Cloudflare deploy or an unreadable `journal.yml` also gives the artifact link. The comment is updated on every push.
 
+A Cloudflare preview also gets a page at `_diff/`, which the comment links. It shows the paper published from `main` beside the pull request's version, with the changes marked. The published paper is read from its `site_url` in the journal's `registry/papers.yml`, else from its GitHub Pages site. Until the paper is on GitHub Pages, the page says that there is nothing to compare with yet.
+
 It fails when the pull request's head is another commit (or when gh cannot post the comment).
 
 (conformance)=
