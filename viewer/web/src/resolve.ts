@@ -25,6 +25,8 @@ export interface PrInfo {
   headSha: string;
   baseRef: string;
   homepage: string | null;
+  /** How many files the pull request changes. */
+  changedFiles: number;
   /** The head commit in its repository, which is a fork for some pull requests; null when the
    *  fork was deleted. */
   head: RepoAt | null;
@@ -67,6 +69,7 @@ export async function readPr(ref: PrRef, gh: GhGet): Promise<PrInfo | null> {
     headSha: String(pr.head?.sha ?? ''),
     baseRef: String(pr.base?.ref ?? repo.default_branch ?? 'main'),
     homepage: typeof repo.homepage === 'string' ? repo.homepage : null,
+    changedFiles: Number(pr.changed_files ?? 0),
     head: at(pr.head?.repo?.full_name, pr.head?.sha),
     base: at(pr.base?.repo?.full_name, pr.base?.sha) ?? {
       owner: ref.owner,

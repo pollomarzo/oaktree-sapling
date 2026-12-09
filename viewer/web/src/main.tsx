@@ -1,10 +1,11 @@
 /**
  * The diff website: paste a GitHub pull request of a MyST paper and see its preview beside the
  * published site, or give the two sites' addresses. Without a preview, both versions are rendered
- * from source in the browser. The state is in the address (`?pr=`, `&from=source`, or `?base=`
- * and `?head=`, plus `?page=`), so a comparison can be shared as a link.
+ * from source in the browser. A pull request also has a Source view, its changed files as text
+ * diffs. The state is in the address (`?pr=`, `&from=source`, `&view=source`, or `?base=` and
+ * `?head=`, plus `?page=`), so a comparison can be shared as a link.
  */
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { siteSide, type Side } from '../../src/side.js';
 import { DiffView, errorText, Message } from '../../src/view.js';
@@ -18,6 +19,7 @@ import {
   type PrInfo,
   type SideSource,
 } from './resolve.js';
+import { SourceView } from './source-view.js';
 
 const fetchFn = proxiedFetch();
 const gh = githubApi();
@@ -32,6 +34,8 @@ type State =
       fromSource?: boolean;
     }
   | { phase: 'loading'; what: string }
+  /** The pull request is read, and its two sides are not found yet. */
+  | { phase: 'pr'; pr: PrInfo }
   | {
       phase: 'ready';
       base: Side;
@@ -56,15 +60,20 @@ function rateLimitText(e: RateLimitError): string {
   return `GitHub allows 60 requests an hour from one network without signing in, and they are used up.${when} You can still compare two sites by their addresses.`;
 }
 
-async function fromPr(ref: PrRef, forceSource: boolean): Promise<State> {
+type View = 'rendered' | 'source';
+
+async function openPr(ref: PrRef): Promise<State> {
   const pr = await readPr(ref, gh);
-  const name = `${ref.owner}/${ref.repo}#${ref.number}`;
-  if (!pr)
-    return {
-      phase: 'form',
-      problems: [`GitHub has no public pull request ${name}.`],
-      pr: prParam(ref),
-    };
+  if (pr) return { phase: 'pr', pr };
+  return {
+    phase: 'form',
+    problems: [`GitHub has no public pull request ${ref.owner}/${ref.repo}#${ref.number}.`],
+    pr: prParam(ref),
+  };
+}
+
+async function fromPr(pr: PrInfo, forceSource: boolean): Promise<State> {
+  const ref = pr.ref;
   const ctx = prContext(pr, gh, fetchFn);
   const r = await resolveSides(ctx, forceSource ? [renderedFromSource] : undefined);
   if (r.ok) {
@@ -209,6 +218,21 @@ function ModeLink(props: { pr: PrInfo; kind?: SideSource['kind']; forced?: boole
   return null;
 }
 
+/** Switches between the rendered diff and the changed files. */
+function ViewSwitch(props: { view: View; onView: (v: View) => void }) {
+  const option = (v: View, label: string) => (
+    <button type="button" aria-pressed={props.view === v} onClick={() => props.onView(v)}>
+      {label}
+    </button>
+  );
+  return (
+    <span className="web-switch" role="group" aria-label="View">
+      {option('rendered', 'Rendered')}
+      {option('source', 'Source')}
+    </span>
+  );
+}
+
 function SourceBanner(props: { passed?: string[]; notes?: string[] }) {
   return (
     <div className="web-approx" role="note">
@@ -223,7 +247,17 @@ function SourceBanner(props: { passed?: string[]; notes?: string[] }) {
 
 function App() {
   const params = new URLSearchParams(location.search);
+  const forced = params.get('from') === 'source';
   const [state, setState] = useState<State>(() => initialState(params));
+  const [view, setView] = useState<View>(params.get('view') === 'source' ? 'source' : 'rendered');
+  const resolving = useRef(false);
+  const failed = (e: unknown, pr?: string): State => ({
+    phase: 'form',
+    problems: [
+      e instanceof RateLimitError ? rateLimitText(e) : `Could not compare: ${errorText(e)}`,
+    ],
+    ...(pr ? { pr, fromSource: forced } : {}),
+  });
 
   useEffect(() => {
     if (state.phase !== 'loading') return;
@@ -232,20 +266,20 @@ function App() {
       if (pr) {
         const ref = parsePrInput(pr);
         if (!ref) return { phase: 'form', problems: [`"${pr}" is not a pull request.`] };
-        return fromPr(ref, params.get('from') === 'source');
+        return openPr(ref);
       }
       return fromAddresses(params.get('base')!, params.get('head')!);
     };
-    run().then(setState, (e) =>
-      setState({
-        phase: 'form',
-        problems: [
-          e instanceof RateLimitError ? rateLimitText(e) : `Could not compare: ${errorText(e)}`,
-        ],
-        ...(pr ? { pr, fromSource: params.get('from') === 'source' } : {}),
-      }),
-    );
+    run().then(setState, (e) => setState(failed(e, pr ?? undefined)));
   }, []);
+
+  // The sides are found only when the rendered view is shown, so the Source view alone asks
+  // GitHub for the pull request and its files, and nothing else.
+  useEffect(() => {
+    if (state.phase !== 'pr' || view !== 'rendered' || resolving.current) return;
+    resolving.current = true;
+    fromPr(state.pr, forced).then(setState, (e) => setState(failed(e, prParam(state.pr.ref))));
+  }, [state.phase, view]);
 
   if (state.phase === 'loading') return <Message>{state.what}</Message>;
   if (state.phase === 'form') return <Form {...state} />;
@@ -254,27 +288,48 @@ function App() {
     url.searchParams.set('page', slug);
     history.replaceState(null, '', url);
   };
+  const onView = (v: View) => {
+    const url = new URL(location.href);
+    if (v === 'source') url.searchParams.set('view', 'source');
+    else url.searchParams.delete('view');
+    history.replaceState(null, '', url);
+    setView(v);
+  };
+  const ready = state.phase === 'ready' ? state : undefined;
+  const pr = state.pr;
+  const shown: View = pr ? view : 'rendered';
   return (
     <div className="web-app">
       <header className="web-header">
         <a href="./">New comparison</a>
-        {state.pr && (
+        {pr && (
           <span>
-            <a href={state.pr.url}>
-              {state.pr.ref.owner}/{state.pr.ref.repo}#{state.pr.ref.number}
+            <a href={pr.url}>
+              {pr.ref.owner}/{pr.ref.repo}#{pr.ref.number}
             </a>{' '}
-            {state.pr.title}
+            {pr.title}
           </span>
         )}
-        {state.via && state.kind === 'site' && (
+        {pr && <ViewSwitch view={shown} onView={onView} />}
+        {shown === 'rendered' && ready?.via && ready.kind === 'site' && (
           <span className="web-via">
-            preview from {state.via.head}, published site from {state.via.base}
+            preview from {ready.via.head}, published site from {ready.via.base}
           </span>
         )}
-        {state.pr && <ModeLink pr={state.pr} kind={state.kind} forced={state.forced} />}
+        {shown === 'rendered' && pr && ready && (
+          <ModeLink pr={pr} kind={ready.kind} forced={ready.forced} />
+        )}
       </header>
-      {state.kind === 'source' && <SourceBanner passed={state.passed} notes={state.notes} />}
-      <DiffView base={state.base} head={state.head} slug={params.get('page')} onSlug={onSlug} />
+      {shown === 'source' && pr ? (
+        <SourceView pr={pr} gh={gh} />
+      ) : ready ? (
+        <>
+          {ready.kind === 'source' && <SourceBanner passed={ready.passed} notes={ready.notes} />}
+          <DiffView base={ready.base} head={ready.head} slug={params.get('page')} onSlug={onSlug} />
+        </>
+      ) : (
+        <Message>Finding the preview and the published site…</Message>
+      )}
     </div>
   );
 }
