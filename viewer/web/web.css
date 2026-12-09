@@ -249,3 +249,42 @@
     overflow: visible;
   }
 }
+.web-notice {
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 600;
+  padding: 0.55rem 0.8rem;
+  background: #fef2f2;
+  border-bottom: 2px solid #dc2626;
+  color: #7f1d1d;
+}
+.web-notice a {
+  color: inherit;
+}
+.web-account {
+  margin-left: auto;
+}
+.web-account button {
+  font: inherit;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid #d1d5db;
+  border-radius: 4px;
+  background: white;
+  color: #1f2937;
+  cursor: pointer;
+}
+.web-landing-account {
+  display: flex;
+  justify-content: flex-end;
+  font-size: 13px;
+}
+.web-landing .web-landing-account button {
+  padding: 0.25rem 0.7rem;
+  border-color: #d1d5db;
+  background: white;
+  color: #1f2937;
+}
+.web-problems button {
+  font: inherit;
+  padding: 0.2rem 0.7rem;
+}

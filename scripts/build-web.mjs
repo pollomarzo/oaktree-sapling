@@ -8,7 +8,7 @@
  * book theme's stylesheet from oak's pinned myst-theme release to `theme.css`. The download is
  * kept in node_modules/.cache/ for later builds.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import AdmZip from 'adm-zip';
@@ -48,6 +48,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     files: ['viewer/web/index.html', 'viewer/diff.css', 'viewer/web/web.css'],
   });
   writeFileSync(join(engineDir, outDir, 'theme.css'), await themeCss());
+  // GitHub returns from signing in to /auth/callback, which Pages serves from auth/callback.html.
+  mkdirSync(join(engineDir, outDir, 'auth'), { recursive: true });
+  copyFileSync(
+    join(engineDir, 'viewer/web/auth/callback.html'),
+    join(engineDir, outDir, 'auth/callback.html'),
+  );
   for (const [file, { bytes }] of Object.entries(metafile.outputs)) {
     if (file.endsWith('.js')) console.log(`${file}: ${(bytes / 1024).toFixed(0)} KiB`);
   }
