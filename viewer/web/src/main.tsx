@@ -272,6 +272,15 @@ function App() {
           </span>
         )}
         {state.pr && <ModeLink pr={state.pr} kind={state.kind} forced={state.forced} />}
+        {state.pr && (
+          <a
+            href={`https://github.com/${state.pr.ref.owner}/${state.pr.ref.repo}/pull/${state.pr.ref.number}/files`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Source changes on GitHub
+          </a>
+        )}
       </header>
       {state.kind === 'source' && <SourceBanner passed={state.passed} notes={state.notes} />}
       <DiffView base={state.base} head={state.head} slug={params.get('page')} onSlug={onSlug} />
