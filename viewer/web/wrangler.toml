@@ -8,3 +8,6 @@ compatibility_date = "2026-09-01"
 # Custom domains of published papers that the proxy may also fetch, separated by commas;
 # "*.example.org" allows its subdomains.
 EXTRA_ALLOWED_HOSTS = ""
+# The client ID of the GitHub OAuth App for "Sign in with GitHub"; empty turns sign-in off. Its
+# secret, GITHUB_CLIENT_SECRET, is set with `wrangler pages secret put`. README.md has the steps.
+GITHUB_CLIENT_ID = ""

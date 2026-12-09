@@ -41,13 +41,32 @@ export class RateLimitError extends Error {
 
 export type GhGet = (path: string) => Promise<any>;
 
-/** A GET on api.github.com that returns the JSON, null on a 404, and throws a
- *  {@link RateLimitError} when the limit is used up. */
-export function githubApi(fetchFn: typeof fetch = (i, init) => fetch(i, init)): GhGet {
-  return async (path) => {
-    const r = await fetchFn(`https://api.github.com${path}`, {
-      headers: { accept: 'application/vnd.github+json' },
+/**
+ * A GET on api.github.com that returns the JSON, null on a 404, and throws a
+ * {@link RateLimitError} when the limit is used up. It sends the signed-in reader's token, from
+ * `token()`, as `Authorization: Bearer`, and only to api.github.com: never through the proxy.
+ * When GitHub refuses the token (401), `rejected()` is called and the request is sent again
+ * without it.
+ */
+export function githubApi(
+  fetchFn: typeof fetch = (i, init) => fetch(i, init),
+  token: () => string | null = () => null,
+  rejected: () => void = () => {},
+): GhGet {
+  const get = (path: string, auth: string | null) =>
+    fetchFn(`https://api.github.com${path}`, {
+      headers: {
+        accept: 'application/vnd.github+json',
+        ...(auth ? { authorization: `Bearer ${auth}` } : {}),
+      },
     });
+  return async (path) => {
+    const auth = token();
+    let r = await get(path, auth);
+    if (auth && r.status === 401) {
+      rejected();
+      r = await get(path, null);
+    }
     if ((r.status === 403 || r.status === 429) && r.headers.get('x-ratelimit-remaining') === '0') {
       const reset = Number(r.headers.get('x-ratelimit-reset'));
       throw new RateLimitError(reset ? new Date(reset * 1000) : null);
